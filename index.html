@@ -235,6 +235,7 @@ const rand=(a,b)=>a+Math.random()*(b-a);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const isTouch=('ontouchstart' in window) || (navigator.maxTouchPoints>0);
 const IS_PC = !isTouch;
+const HQ = false;   // тяжёлая графика выключена
 
 const loading=$('loading');
 function hideLoading(){
@@ -509,7 +510,7 @@ const sfx=new SFX();
 const app=$('app');
 let renderer;
 try{
-  renderer=new THREE.WebGLRenderer({antialias:IS_PC,powerPreference:'high-performance'});
+  renderer=new THREE.WebGLRenderer({antialias:HQ,powerPreference:'high-performance'});
 }catch(e){
   setDbg('WebGL не поддерживается: '+e.message);
   hideLoading();
@@ -517,8 +518,8 @@ try{
 }
 renderer.setPixelRatio(Math.min(devicePixelRatio||1, IS_PC?1:1.5));
 renderer.setSize(innerWidth,innerHeight);
-renderer.shadowMap.enabled=true;
-renderer.shadowMap.type=IS_PC?THREE.PCFShadowMap:THREE.BasicShadowMap;
+renderer.shadowMap.enabled=false;
+renderer.shadowMap.type=HQ?THREE.PCFShadowMap:THREE.BasicShadowMap;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=0.98;
@@ -537,7 +538,7 @@ scene.add(camera);
 // Небо
 {
   const starGeo=new THREE.BufferGeometry();
-  const starCount= IS_PC? 600 : 300;
+  const starCount= HQ? 600 : 300;
   const pos=new Float32Array(starCount*3);
   for(let i=0;i<starCount;i++){
     const theta=Math.random()*Math.PI*2;
@@ -570,7 +571,7 @@ scene.add(camera);
 scene.add(new THREE.HemisphereLight(0x2a4060, 0x05070b, 0.42));
 const moonLight=new THREE.DirectionalLight(0x7088b8, 0.25);
 moonLight.position.set(-30,50,-20);
-moonLight.castShadow=IS_PC;
+moonLight.castShadow=HQ;
 if(moonLight.castShadow){
   moonLight.shadow.mapSize.set(1024,1024);
   moonLight.shadow.camera.left=-40;moonLight.shadow.camera.right=40;
@@ -865,7 +866,7 @@ const MAT={
 
 const WORLD_RADIUS=120;
 const CHUNK_SIZE=25;
-const LOAD_RADIUS=90;
+const LOAD_RADIUS=50;
 const trees=[];
 const tripped=[];
 const world3d=new THREE.Group();
@@ -919,7 +920,7 @@ function makePine(x,z,scale,simple){
     cone.castShadow=true;
     g.add(cone);
 
-    const limbs = IS_PC? 6 : 4;
+    const limbs = HQ? 6 : 4;
     for(let l=0;l<limbs;l++){
       const ang = (l/limbs)*Math.PI*2 + i*0.4;
       const len = r*0.9;
@@ -927,7 +928,7 @@ function makePine(x,z,scale,simple){
       limb.position.set(Math.cos(ang)*len*0.55, y-tierH*0.1, Math.sin(ang)*len*0.55);
       limb.rotation.z = Math.cos(ang)*0.9;
       limb.rotation.x = Math.sin(ang)*0.9;
-      if(IS_PC) limb.castShadow=true;
+      if(HQ) limb.castShadow=true;
       g.add(limb);
 
       const snow = new THREE.Mesh(new THREE.SphereGeometry(r*0.28, 5, 3), MAT.snowCap);
@@ -967,7 +968,7 @@ function makeBirch(x,z,scale){
     const st=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*1.12,trunkR*1.12,0.06,5),MAT.birchDark);
     st.position.y=0.7+i*(h/7); g.add(st);
   }
-  const branchCount= IS_PC? 7 : 4;
+  const branchCount= HQ? 7 : 4;
   for(let i=0;i<branchCount;i++){
     const ang=Math.random()*Math.PI*2;
     const y=h*0.55 + Math.random()*h*0.35;
@@ -1020,7 +1021,7 @@ function makeFallenPine(x,z,scale){
   trunk.castShadow=true; trunk.receiveShadow=true;
   g.add(trunk);
 
-  const limbs= IS_PC? 8 : 5;
+  const limbs= HQ? 8 : 5;
   for(let i=0;i<limbs;i++){
     const t=i/(limbs-1);
     const px=-len/2 + t*len;
@@ -1089,7 +1090,7 @@ function makeDrift(x,z,s){
 }
 
 function makeGrass(x,z){
-  if(!IS_PC) return;
+  if(!HQ) return;
   const g=new THREE.Group();
   const count=4;
   for(let i=0;i<count;i++){
@@ -1258,7 +1259,7 @@ function populateChunk(cx,cz){
 
   const distFromStart=Math.hypot(centerX,centerZ);
   const simple = distFromStart > WORLD_RADIUS*0.55;
-  const density = IS_PC? 0.55 : 0.35;
+  const density = HQ? 0.55 : 0.35;
 
   const total = Math.floor((simple?7:11) * density);
   let placed=0, attempts=0;
@@ -1283,11 +1284,11 @@ function populateChunk(cx,cz){
     else makeRock(x,z);
     placed++;
   }
-  const drifts= IS_PC? 4 : 2;
+  const drifts= HQ? 4 : 2;
   for(let k=0;k<drifts;k++){
     makeDrift(centerX+rand(-half,half), centerZ+rand(-half,half), 0.6+Math.random()*0.9);
   }
-  if(IS_PC){
+  if(HQ){
     const grassCount=6;
     for(let g=0;g<grassCount;g++){
       makeGrass(centerX+rand(-half,half), centerZ+rand(-half,half));
@@ -1347,8 +1348,8 @@ function spawnStarterItems(){
 }
 
 // ===== СНЕГОПАД =====
-const SNOW_COUNT = IS_PC? 2200 : 800;
-const FLAKE_COUNT = IS_PC? 250 : 100;
+const SNOW_COUNT = HQ? 2200 : 800;
+const FLAKE_COUNT = HQ? 250 : 100;
 let snowInst=null;
 let flakeInst=null;
 const snowData=[];
