@@ -2161,6 +2161,9 @@ function updateGrab(dt){
     player.pos.y=EYE_HEIGHT; player.vel.set(0,0,0); player.onGround=true;
     player.invulnTimer=3.0;
     player.speedBoost=2.0;
+    // Ира стоит и рычит, прежде чем снова пойти за тобой
+    bear.eatingTimer={easy:3,normal:2,hard:1}[window.diff||'normal'];
+    sfx.roar();
 
     const dx2=player.pos.x - bear.pos.x, dz2=player.pos.z - bear.pos.z;
     const d2=Math.hypot(dx2,dz2)||1;
@@ -3769,6 +3772,33 @@ setInterval(()=>{
   if(d<=23){ if(!armed){ armed=true; limit=randomLimit(); } }
   else if(armed && d>=limit){ armed=false; screamer(); }
 },100);
+// ===== РУКА БЬЁТ ИРУ ПО ГОЛОВЕ ВО ВРЕМЯ ТЫКАЛКИ =====
+const punchArm=new THREE.Group();
+(()=>{
+  const sleeve=new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.09,0.7,12),MAT.humanJacket);
+  sleeve.rotation.x=Math.PI/2; sleeve.position.z=0.42;
+  const fist=new THREE.Mesh(new THREE.SphereGeometry(0.085,14,12),MAT.humanSkin); fist.scale.set(1.1,0.9,1);
+  punchArm.add(sleeve,fist);
+})();
+punchArm.visible=false; scene.add(punchArm);
+let punchAt=-1000, punchHit=true;
+addEventListener('pointerdown',()=>{ if(grabState.active) punch(); },true);
+addEventListener('keydown',e=>{ if(grabState.active && e.code==='Space' && !e.repeat) punch(); },true);
+function punch(){ const n=performance.now(); if(n-punchAt<160) return; punchAt=n; punchHit=false; }
+const from=new THREE.Vector3(), to=new THREE.Vector3();
+(function animatePunch(){
+  requestAnimationFrame(animatePunch);
+  punchArm.visible=grabState.active && !!bear.group;
+  if(!punchArm.visible) return;
+  camera.updateMatrixWorld();
+  from.set(0.32,-0.34,-0.55).applyMatrix4(camera.matrixWorld);
+  bear.group.userData.head.getWorldPosition(to);
+  const k=Math.min(1,(performance.now()-punchAt)/240), swing=Math.sin(k*Math.PI);
+  punchArm.position.lerpVectors(from,to,swing*0.72);
+  punchArm.lookAt(from.x*2-to.x, from.y*2-to.y-0.3, from.z*2-to.z);
+  if(!punchHit && k>=0.45){ punchHit=true; sfx.thud(); bear.group.userData.head.rotation.z=(Math.random()-0.5)*0.6; }
+  else bear.group.userData.head.rotation.z*=0.85;
+})();
 </script>
 <div style="position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.72) 100%)"></div>
 </body>
