@@ -884,7 +884,70 @@ scene.add(world3d);
 function registerTree(x,z,r,group){ trees.push({x,z,r,group:group||null}); }
 function registerTrip(x,z,r,type){ tripped.push({x,z,r,type,hit:false}); }
 
+function buildNeedleTex(){
+  const t=makeCanvasTex(256,128,x=>{
+    x.clearRect(0,0,256,128); x.lineCap='round';
+    const line=(a,b,c,d,col,w)=>{ x.strokeStyle=col; x.lineWidth=w; x.beginPath(); x.moveTo(a,b); x.lineTo(c,d); x.stroke(); };
+    const greens=['#12301e','#1b4029','#245033','#0d2417'];
+    line(0,64,245,64,'#2a1c10',5);
+    for(let i=0;i<520;i++){
+      const u=Math.random()*240, side=Math.random()<0.5?-1:1, reach=(1-u/270)*(20+Math.random()*40);
+      line(u,64,u+18+Math.random()*14,64+side*reach,greens[i%4],2.5);
+    }
+    for(let i=0;i<90;i++){
+      const u=10+Math.random()*225;
+      x.fillStyle=i%3?'rgba(215,230,248,0.95)':'rgba(160,185,215,0.9)';
+      x.beginPath(); x.ellipse(u,64+(Math.random()-.5)*34*(1-u/300),4+Math.random()*7,3+Math.random()*4,0,0,6.3); x.fill();
+    }
+  });
+  t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping; t.repeat.set(1,1); t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=4;
+  return t;
+}
+function buildPine(){
+  const pos=[], nor=[], uv=[], TIERS=15;
+  for(let t=0;t<TIERS;t++){
+    const k=t/(TIERS-1), len=2.4*(1-k*0.8), y=1.6+t*0.5, count=k>0.8?5:7, turn=Math.random()*6.28;
+    for(let b=0;b<count;b++){
+      const a=turn+b/count*6.283+(Math.random()-.5)*0.4, L=len*(0.8+Math.random()*0.35), W=L*0.36;
+      const cx=Math.cos(a), cz=Math.sin(a), lift=(Math.random()-.5)*0.25;
+      // лапа из двух секций: сначала прямо, к концу свисает
+      const at=(u,v)=>{ const d=u*L, h=y+lift+0.35*u-0.95*u*u; return [cx*d-cz*v*W, h-Math.abs(v)*0.25, cz*d+cx*v*W]; };
+      for(const [u0,u1] of [[0,0.55],[0.55,1]]) for(const [v0,v1] of [[-1,0],[0,1]]){
+        for(const [u,v] of [[u0,v0],[u1,v0],[u1,v1],[u0,v0],[u1,v1],[u0,v1]]){
+          pos.push(...at(u,v)); nor.push(cx*0.4,0.9,cz*0.4); uv.push(u,(v+1)/2);
+        }
+      }
+    }
+  }
+  // макушка: два крест-накрест
+  for(const [ax,az] of [[1,0],[0,1]]) for(const [u,v] of [[0,-1],[1,-1],[1,1],[0,-1],[1,1],[0,1]]){
+    pos.push(ax*v*0.35, 8.4+u*1.3, az*v*0.35); nor.push(az*0.5,0.8,ax*0.5); uv.push(u,(v+1)/2);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  return g;
+}
+var pineKit, driftGeo;
 function makePine(x,z,scale,simple){
+  if(!pineKit){
+    const map=buildNeedleTex();
+    pineKit={
+      mat:new THREE.MeshLambertMaterial({map,alphaTest:0.35,side:THREE.DoubleSide,emissive:0x223344,emissiveMap:map,emissiveIntensity:0.25}),
+      geos:[buildPine(),buildPine(),buildPine()],
+      trunk:new THREE.CylinderGeometry(0.05,0.24,9,8).translate(0,4.5,0)};
+    // нормали лап смотрят вверх с обеих сторон, чтобы низ не был чёрным
+    pineKit.mat.onBeforeCompile=sh=>{ sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal = normalize(vNormal);'); };
+  }
+  const g=new THREE.Group();
+  const crown=new THREE.Mesh(pineKit.geos[Math.floor(Math.random()*3)],pineKit.mat), trunk=new THREE.Mesh(pineKit.trunk,MAT.bark);
+  crown.rotation.y=Math.random()*6.28;
+  g.add(trunk,crown); g.scale.set(scale,(0.8+Math.random()*0.35)*scale,scale);
+  g.position.set(x,0,z); world3d.add(g);
+  registerTree(x,z,0.26*scale,g);
+}
+function makePineOld(x,z,scale,simple){
   const g=new THREE.Group();
   const h=7+Math.random()*4;
   const trunkR=0.16*scale;
@@ -1007,7 +1070,7 @@ function makeStump(x,z,scale){
   g.position.set(x,0,z);
   world3d.add(g);
   registerTree(x,z,r*0.9,g);
-  if(Math.random()<0.5) registerTrip(x,z,r*1.05,'stump');
+  registerTrip(x,z,r*1.05,'stump');
 }
 
 function makeFallenPine(x,z,scale){
@@ -1045,15 +1108,9 @@ function makeFallenPine(x,z,scale){
   g.position.set(x,0,z);
   world3d.add(g);
   const dx=Math.cos(rotY)*len/2, dz=-Math.sin(rotY)*len/2;
-  const steps=3;
-  for(let s=0;s<steps;s++){
-    const f=(s/(steps-1))-0.5;
-    if(Math.random()<0.4) registerTrip(x+dx*f*2, z+dz*f*2, 1.0*scale, 'log');
-  }
-  for(let s=0;s<steps;s++){
-    const f=(s/(steps-1))-0.5;
-    registerTree(x+dx*f*2, z+dz*f*2, 0.7*scale, g);
-  }
+  // зацепиться можно в любом месте бревна, ровно там, где оно видно
+  for(let i=-2;i<=2;i++) registerTrip(x+dx*i*0.4, z+dz*i*0.4, 0.2, 'log');
+  registerTree(x,z,0,g);
 }
 
 function makeBush(x,z){
@@ -1083,10 +1140,18 @@ function makeRock(x,z){
 }
 
 function makeDrift(x,z,s){
-  const g=new THREE.Mesh(new THREE.SphereGeometry(1.3*s,6,4),MAT.snow);
-  g.scale.set(1,0.32,1);
-  g.position.set(x,0.06,z);
-  g.receiveShadow=true;
+  if(!driftGeo){
+    driftGeo=new THREE.SphereGeometry(1.5,20,8,0,Math.PI*2,0,Math.PI/2);
+    const p=driftGeo.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const a=Math.atan2(p.getZ(i),p.getX(i)), f=1+Math.sin(a*3)*0.18+Math.sin(a*5+1)*0.1;
+      p.setXYZ(i,p.getX(i)*f,Math.pow(p.getY(i)/1.5,1.6)*1.5,p.getZ(i)*f);
+    }
+    driftGeo.computeVertexNormals();
+  }
+  const g=new THREE.Mesh(driftGeo,MAT.snow);
+  g.scale.set(s,0.2*s,s*(0.6+Math.random()*0.5)); g.rotation.y=Math.random()*6.28;
+  g.position.set(x,-0.02,z); g.receiveShadow=true;
   world3d.add(g);
 }
 
@@ -2562,6 +2627,35 @@ if(IS_PC){
   aurora.visible=false; glints.forEach(p=>p.visible=false);
 }
 
+// ===== ПУШИСТЫЙ СНЕГОПАД =====
+const dot=makeCanvasTex(32,32,x=>{ const gr=x.createRadialGradient(16,16,0,16,16,16); gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(1,'rgba(255,255,255,0)'); x.clearRect(0,0,32,32); x.fillStyle=gr; x.fillRect(0,0,32,32); });
+const fall=makePoints(IS_PC?900:600,0xdfeaff,0.09,()=>[(Math.random()-.5)*24,Math.random()*9,(Math.random()-.5)*24]);
+fall.material.map=dot; scene.add(fall);
+let fallLast=performance.now();
+(function snowStep(n){
+  const dt=Math.min(0.05,((n||fallLast)-fallLast)/1000); fallLast=n||fallLast;
+  if(state!=='paused'&&state!=='note'){
+    const a=fall.geometry.attributes.position, v=a.array, cx=camera.position.x, cz=camera.position.z;
+    for(let i=0;i<v.length;i+=3){
+      v[i]+=(0.35+Math.sin(fallLast/900+i)*0.3)*dt;
+      v[i+1]-=(0.8+(i%7)*0.09)*dt;
+      if(v[i+1]<0) v[i+1]+=9;
+      // снег всегда вокруг игрока
+      v[i]=cx+((v[i]-cx+12)%24+24)%24-12;
+      v[i+2]=cz+((v[i+2]-cz+12)%24+24)%24-12;
+    }
+    a.needsUpdate=true;
+  }
+  requestAnimationFrame(snowStep);
+})();
+
+// ===== БЕРЁЗОВАЯ КОРА =====
+MAT.birch.map=makeCanvasTex(64,256,(x,w,h)=>{
+  x.fillStyle='#e8e4da'; x.fillRect(0,0,w,h);
+  for(let i=0;i<110;i++){ x.fillStyle=i%5?'rgba(40,32,26,0.7)':'rgba(120,108,90,0.45)'; x.fillRect(Math.random()*w,Math.random()*h,4+Math.random()*22,1+Math.random()*3); }
+});
+MAT.birch.map.repeat.set(1,1); MAT.birch.map.colorSpace=THREE.SRGBColorSpace; MAT.birch.needsUpdate=true;
+
 // ===== ОБНОВЛЕНИЕ МЕДВЕДЯ =====
 function updateBear(dt){
   if(!bear.group || !bear.active) return;
@@ -2964,7 +3058,7 @@ function startFall(tripObj){
   if(player.falling) return;
   player.falling=true;
   player.fallT=0;
-  player.fallDuration=1.2;
+  player.fallDuration=0.6;
   player.fallPitch=player.pitch;
   player.fallSide = Math.random()<0.5? 1 : -1;
 
@@ -2981,7 +3075,7 @@ function startFall(tripObj){
   tripObj.hit=true;
   setTimeout(()=>{ tripObj.hit=false; }, 5000);
 
-  player.tripImmuneTimer=1.5;
+  player.tripImmuneTimer=4;   // падение 1.6 с + время отбежать
 
   sfx.fall();
   const fade=$('fadeOverlay');
@@ -2992,8 +3086,8 @@ function updateFall(dt){
   if(!player.falling) return;
   player.fallT += dt;
   const fallDur=player.fallDuration;
-  const lieDur=0.9;
-  const recoverDur=0.9;
+  const lieDur=0.4;
+  const recoverDur=0.6;
   const eye=EYE_HEIGHT;
   let camY, camPitch, camRoll;
 
