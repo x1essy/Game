@@ -2522,6 +2522,39 @@ setInterval(()=>{
   }
 },33);
 
+// ===== ОПТИМИЗАЦИЯ: склейка деревьев и отсечение дальних объектов =====
+let mergeGeos=null;
+import('three/addons/utils/BufferGeometryUtils.js').then(m=>mergeGeos=m.mergeGeometries).catch(()=>{});
+function mergeTree(g){
+  g.updateMatrixWorld(true);
+  const inv=g.matrixWorld.clone().invert(), byMat=new Map();
+  g.traverse(o=>{
+    if(!o.isMesh||o.isInstancedMesh||Array.isArray(o.material)||!o.visible) return;
+    if(!byMat.has(o.material)) byMat.set(o.material,[]);
+    byMat.get(o.material).push(o);
+  });
+  for(const [mat,list] of byMat){
+    if(list.length<2) continue;
+    const geo=mergeGeos(list.map(o=>(o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone()).applyMatrix4(inv.clone().multiply(o.matrixWorld))));
+    if(!geo) continue;
+    for(const o of list){ if(o.children.length) o.material=hiddenMat; else o.removeFromParent(); }
+    g.add(new THREE.Mesh(geo,mat));
+  }
+}
+const hiddenMat=new THREE.MeshBasicMaterial({visible:false});
+const sizeBox=new THREE.Box3(), sizeVec=new THREE.Vector3();
+setInterval(()=>{
+  if(mergeGeos){
+    let n=0;
+    for(const t of trees){ if(t.group&&!t.group.userData.merged){ t.group.userData.merged=true; mergeTree(t.group); if(++n>=40) break; } }
+  }
+  if(finaleState.active) return;
+  for(const o of world3d.children){
+    if(o.userData.small===undefined){ sizeBox.setFromObject(o).getSize(sizeVec); o.userData.small=sizeVec.x<15&&sizeVec.z<15&&(o.position.x!==0||o.position.z!==0); }
+    if(o.userData.small) o.visible=Math.hypot(o.position.x-player.pos.x,o.position.z-player.pos.z)<38;
+  }
+},200);
+
 // ===== ОБНОВЛЕНИЕ МЕДВЕДЯ =====
 function updateBear(dt){
   if(!bear.group || !bear.active) return;
