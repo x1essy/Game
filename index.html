@@ -2076,6 +2076,9 @@ function startGrab(){
     if(!grabState.active){ sfx.roar(); sfx.ouch(); }
   if(grabState.active || caughtState.active || dragState.active || finaleState.active) return;
   grabState.active=true;
+  // на ПК курсор захвачен игрой и не попадает по кнопке: отпускаем его
+  if(document.pointerLockElement) document.exitPointerLock();
+  mouseDown=false;
   grabState.t=0;
   grabState.progress=0;
   grabState.tickCooldown=0;
@@ -2854,6 +2857,9 @@ function grabTap(e){
   }
 }
 $('grabOverlay').addEventListener('pointerdown',grabTap);
+addEventListener('keydown',(e)=>{
+  if(state==='playing'&&grabState.active&&!e.repeat&&(e.code==='Space'||e.code==='Enter'||e.code==='KeyE')) grabTap(e);
+});
 
 // ===== БРОСАНИЕ МЁДА =====
 const thrownHoney=[];
