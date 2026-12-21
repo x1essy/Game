@@ -515,10 +515,10 @@ try{
   hideLoading();
   throw e;
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio||1, IS_PC?2:1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio||1, IS_PC?1:1.5));
 renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;
-renderer.shadowMap.type=IS_PC?THREE.PCFSoftShadowMap:THREE.BasicShadowMap;
+renderer.shadowMap.type=IS_PC?THREE.PCFShadowMap:THREE.BasicShadowMap;
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=0.98;
@@ -572,7 +572,7 @@ const moonLight=new THREE.DirectionalLight(0x7088b8, 0.25);
 moonLight.position.set(-30,50,-20);
 moonLight.castShadow=IS_PC;
 if(moonLight.castShadow){
-  moonLight.shadow.mapSize.set(2048,2048);
+  moonLight.shadow.mapSize.set(1024,1024);
   moonLight.shadow.camera.left=-40;moonLight.shadow.camera.right=40;
   moonLight.shadow.camera.top=40;moonLight.shadow.camera.bottom=-40;
   moonLight.shadow.camera.near=1;moonLight.shadow.camera.far=120;
@@ -654,7 +654,7 @@ const FLASH_INTENSITY=18;
 const FLASH_DISTANCE=80;
 const FLASH_ANGLE=Math.PI/5.5;
 const flashlight=new THREE.SpotLight(0xfff4e0, FLASH_INTENSITY, FLASH_DISTANCE, FLASH_ANGLE, 0.35, 0.95);
-flashlight.castShadow=IS_PC;
+flashlight.castShadow=false;
 if(flashlight.castShadow){
   flashlight.shadow.mapSize.set(1024,1024);
   flashlight.shadow.bias=-0.001;
@@ -3382,7 +3382,7 @@ function updatePlayer(dt){
 // ===== ПОСТ-ОБРАБОТКА =====
 let composer=null, bloomPass=null, vignettePass=null, smaaPass=null;
 async function setupPostProcessing(){
-  if(!IS_PC){
+  if(true){   // свечение выключено ради плавности
     setDbg('post-processing skipped on mobile');
     return;
   }
