@@ -2551,9 +2551,27 @@ setInterval(()=>{
   if(finaleState.active) return;
   for(const o of world3d.children){
     if(o.userData.small===undefined){ sizeBox.setFromObject(o).getSize(sizeVec); o.userData.small=sizeVec.x<15&&sizeVec.z<15&&(o.position.x!==0||o.position.z!==0); }
-    if(o.userData.small) o.visible=Math.hypot(o.position.x-player.pos.x,o.position.z-player.pos.z)<38;
+    if(o.userData.small) o.visible=Math.hypot(o.position.x-player.pos.x,o.position.z-player.pos.z)<(IS_PC?27:38);
   }
 },200);
+
+// ===== ПК: легче картинка и счётчик кадров =====
+if(IS_PC){
+  scene.fog.density=0.085;
+  aurora.visible=false; glints.forEach(p=>p.visible=false);
+  const box=document.createElement('div');
+  box.style.cssText='position:fixed;right:8px;bottom:8px;z-index:50;font:12px monospace;color:#fff;background:#000a;padding:4px 8px;border-radius:6px;pointer-events:none';
+  document.body.appendChild(box);
+  const gl=renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'неизвестно';
+  let frames=0, last=performance.now();
+  const tick=()=>{
+    frames++; const n=performance.now();
+    if(n-last>=1000){ box.textContent='FPS '+Math.round(frames*1000/(n-last))+' | объектов '+renderer.info.render.calls+' | '+gpu; frames=0; last=n; }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
 
 // ===== ОБНОВЛЕНИЕ МЕДВЕДЯ =====
 function updateBear(dt){
@@ -3118,7 +3136,7 @@ function resetGame(){
   for(const b of finaleState.burgers){ scene.remove(b); }
   finaleState.burgers=[];
   finaleLight.intensity=0;
-  scene.fog.density=0.062;
+  scene.fog.density=IS_PC?0.085:0.062;
   for(const t of trees) if(t.group) t.group.visible=true;
   shadowGroup.visible=true;
   flashlightGroup.visible=true;
