@@ -84,6 +84,7 @@
 </style>
 <style>.diffs{display:flex;gap:6px;margin-top:14px}.diffs button{flex:1;padding:10px 4px;border-radius:12px;border:1px solid #3a4e66;background:#172136;color:#d5deea;font-weight:800}
 .diffs button.on{background:#76221c;border-color:#e0785a;color:#fff}#records{margin-top:8px;color:#e8c98a;font-weight:700;font-size:13px}#result{white-space:pre-line;color:#e8c98a}</style>
+<style>#debug,.hint{display:none!important}</style>
 </head>
 <body>
 <div id="app"></div>
@@ -2559,18 +2560,6 @@ setInterval(()=>{
 if(IS_PC){
   scene.fog.density=0.085;
   aurora.visible=false; glints.forEach(p=>p.visible=false);
-  const box=document.createElement('div');
-  box.style.cssText='position:fixed;right:8px;bottom:8px;z-index:50;font:12px monospace;color:#fff;background:#000a;padding:4px 8px;border-radius:6px;pointer-events:none';
-  document.body.appendChild(box);
-  const gl=renderer.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info');
-  const gpu=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'неизвестно';
-  let frames=0, last=performance.now();
-  const tick=()=>{
-    frames++; const n=performance.now();
-    if(n-last>=1000){ box.textContent='FPS '+Math.round(frames*1000/(n-last))+' | объектов '+renderer.info.render.calls+' | '+gpu; frames=0; last=n; }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
 }
 
 // ===== ОБНОВЛЕНИЕ МЕДВЕДЯ =====
