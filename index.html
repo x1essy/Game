@@ -1360,6 +1360,7 @@ function populateChunk(cx,cz){
   const key=chunkKey(cx,cz);
   if(chunksLoaded.has(key)) return;
   chunksLoaded.add(key);
+  if(window.CITY){ cityChunk(cx,cz); return; }
 
   const centerX=cx*CHUNK_SIZE;
   const centerZ=cz*CHUNK_SIZE;
@@ -1439,6 +1440,21 @@ function loadAround(x,z,radius){
   }
 }
 
+const chunkItems=new Map(), basePopulate=populateChunk;
+function dropChunk(key){
+  const c=chunkItems.get(key); if(!c) return;
+  for(const o of c.objs){ world3d.remove(o); o.traverse(n=>{ if(n.geometry) n.geometry.dispose(); }); }
+  for(const [arr,old] of [[trees,c.trees],[tripped,c.trips]]){ const set=new Set(old); for(let n=arr.length-1;n>=0;n--) if(set.has(arr[n])) arr.splice(n,1); }
+  chunkItems.delete(key);
+}
+populateChunk=function(cx,cz){
+  const key=chunkKey(cx,cz);
+  if(chunksLoaded.has(key)) return;
+  dropChunk(key);
+  const o=world3d.children.length, t=trees.length, r=tripped.length;
+  basePopulate(cx,cz);
+  chunkItems.set(key,{cx,cz,objs:world3d.children.slice(o),trees:trees.slice(t),trips:tripped.slice(r)});
+};
 loadAround(0,0,LOAD_RADIUS);
 
 // ===== СТАРТОВЫЙ СПАВН МЁДА И БУРГЕРА =====
@@ -3948,14 +3964,6 @@ const from=new THREE.Vector3(), to=new THREE.Vector3();
   else bear.group.userData.head.rotation.z*=0.85;
 })();
 // ===== БЕСКОНЕЧНЫЙ ЛЕС: убираем далёкие участки, луна следует за игроком =====
-const chunkItems=new Map(), basePopulate=populateChunk;
-populateChunk=function(cx,cz){
-  const key=chunkKey(cx,cz);
-  if(chunksLoaded.has(key)) return;
-  const o=world3d.children.length, t=trees.length, r=tripped.length;
-  basePopulate(cx,cz);
-  chunkItems.set(key,{cx,cz,objs:world3d.children.slice(o),trees:trees.slice(t),trips:tripped.slice(r)});
-};
 const drop=(arr,set)=>{ for(let n=arr.length-1;n>=0;n--) if(set.has(arr[n])) arr.splice(n,1); };
 scene.add(moonLight.target);
 setInterval(()=>{
@@ -3964,12 +3972,379 @@ setInterval(()=>{
   if(state!=='playing') return;
   for(const [key,c] of chunkItems){
     if(Math.hypot(c.cx*CHUNK_SIZE-px,c.cz*CHUNK_SIZE-pz) < LOAD_RADIUS+CHUNK_SIZE*3) continue;
-    for(const o of c.objs){ world3d.remove(o); o.traverse(n=>{ if(n.geometry) n.geometry.dispose(); }); }
-    drop(trees,new Set(c.trees)); drop(tripped,new Set(c.trips));
-    chunkItems.delete(key); chunksLoaded.delete(key);
+    dropChunk(key); chunksLoaded.delete(key);
     window.__lastCx=null;
   }
 },1000);
+
+// ===== ГОРОД =====
+function cityChunk(cx,cz){
+  const K=window.cityKit||(window.cityKit=buildCityKit());
+  const X=cx*CHUNK_SIZE, Z=cz*CHUNK_SIZE;
+  const add=(geo,mat,x,y,z,parent)=>{ const m=new THREE.Mesh(geo,mat); m.position.set(x,y,z); (parent||world3d).add(m); if(!parent) m.userData.small=false; return m; };
+  add(K.road,K.asphalt,X,0.02,Z).rotation.x=-Math.PI/2;
+  for(const d of [-9,-5,5,9]){ add(K.line,K.paint,X,0.04,Z+d); add(K.line,K.paint,X+d,0.04,Z).rotation.y=Math.PI/2; }
+  for(const sx of [-1,1]) for(const sz of [-1,1]){
+    const bx=X+sx*8.4, bz=Z+sz*8.4, n=Math.abs(cx*7+cz*13+sx*3+sz), h=7+(n%5)*2.5;
+    add(K.walk,K.stone,X+sx*8.25,0.08,Z+sz*8.25);
+    const wm=K.walls[n%K.walls.length];
+    add(K.box,wm,bx,h/2+1.25,bz).scale.set(7,h-2.5,7);
+    add(K.box,K.shop,bx,1.25,bz).scale.set(7.15,2.5,7.15);
+    add(K.box,K.trim,bx,2.6,bz).scale.set(7.6,0.25,7.6);
+    add(K.box,K.trim,bx,h+1.25,bz).scale.set(7.5,0.35,7.5);
+    if(h<10){ const roof=add(K.cone,K.snow,bx,h+2.6,bz); roof.rotation.y=Math.PI/4; }
+    else { add(K.box,K.snow,bx,h+1.5,bz).scale.set(7,0.2,7); add(K.box,K.dark,bx+1.5,h+2.1,bz-1).scale.set(1.6,1.1,1.2); }
+    add(K.box,K.lamp,bx,2.35,bz-sz*3.65).scale.set(2.4,0.12,0.2);
+    for(const ox of [-2.2,0,2.2]) for(const oz of [-2.2,0,2.2]) registerTree(bx+ox,bz+oz,1.5,null);
+  }
+  // фонарь
+  add(K.pole,K.dark,X+4.4,2.2,Z+4.4); add(K.bulb,K.lamp,X+4.4,4.5,Z+4.4); add(K.pool,K.glow,X+3.6,0.06,Z+3.6).rotation.x=-Math.PI/2;
+  registerTree(X+4.4,Z+4.4,0.15,null);
+  // стоящие машины
+  [[2.8,8,0],[-2.8,-8,0],[8,-2.8,1],[-9,2.8,1]].forEach(([dx,dz,turn],i)=>{
+    if((Math.abs(cx*3+cz*5)+i)%4===0) return;
+    const car=new THREE.Group(), paint=K.cars[Math.abs(cx+cz*2+i)%K.cars.length];
+    add(K.body,paint,0,0,0,car); add(K.cabin,K.glass,0,0,0,car); add(K.roof,paint,0,1.54,-0.25,car);
+    for(const x of [-0.86,0.86]) for(const z of [-1.2,1.2]){
+      add(K.wheel,K.dark,x,0.38,z,car).rotation.z=Math.PI/2;
+      add(K.rim,K.chrome,x*1.16,0.38,z,car).rotation.z=Math.PI/2;
+    }
+    for(const x of [-0.6,0.6]){ add(K.light,K.lamp,x,0.78,1.93,car); add(K.light,K.tail,x,0.78,-1.93,car); add(K.light,K.dark,x*1.7,1.08,0.7,car); }
+    add(K.bumper,K.chrome,0,0.48,1.93,car); add(K.bumper,K.chrome,0,0.48,-1.93,car);
+    car.position.set(X+dx,0,Z+dz); car.rotation.y=turn*Math.PI/2; car.userData.small=false; world3d.add(car);
+    for(const k of [-0.9,0.9]) registerTree(X+dx+(turn?k:0),Z+dz+(turn?0:k),0.9,null);
+  });
+}
+function buildCityKit(){
+  const std=(color,o={})=>new THREE.MeshStandardMaterial({color,roughness:.7,...o});
+  const lit=(t,k)=>std(0xffffff,{map:t,emissive:0xffffff,emissiveMap:t,emissiveIntensity:k});
+  const wall=(base)=>lit(makeCanvasTex(256,512,(x,w,h)=>{
+    x.fillStyle=base; x.fillRect(0,0,w,h); x.fillStyle='#0002';
+    for(let y=0;y<h;y+=12) for(let i=(y%24)/2;i<w;i+=24){ x.fillRect(i,y,1,12); x.fillRect(i-12,y,24,1); }
+    for(let r=0;r<7;r++) for(let c=0;c<4;c++){
+      const X=14+c*62, Y=18+r*70;
+      x.fillStyle='#d9d3c7'; x.fillRect(X-4,Y-4,44,52);
+      x.fillStyle=Math.random()<0.5?'#ffcf7d':'#1d2b47'; x.fillRect(X,Y,36,44);
+      x.fillStyle='#a5543f88'; x.fillRect(X,Y,8,44);
+      x.fillStyle='#6b6258'; x.fillRect(X+17,Y,3,44); x.fillRect(X,Y+18,36,3);
+      x.fillStyle='#f4f8ff'; x.fillRect(X-6,Y+47,48,5);
+    }
+  }),.45);
+  const shop=lit(makeCanvasTex(256,96,(x,w,h)=>{
+    x.fillStyle='#2b2f3a'; x.fillRect(0,0,w,h);
+    for(const X of [10,158]){ x.fillStyle='#ffe1a0'; x.fillRect(X,26,88,58); x.fillStyle='#8a5a30'; for(let i=8;i<80;i+=18) x.fillRect(X+i,62,11,22); }
+    x.fillStyle='#6a3522'; x.fillRect(110,24,36,72);
+    for(let i=0;i<w;i+=20){ x.fillStyle=(i/20)%2?'#fff':'#c8343c'; x.fillRect(i,6,20,14); }
+  }),.6);
+  const shape=(pts,width)=>{
+    const sh=new THREE.Shape(); sh.moveTo(pts[0],pts[1]);
+    for(let i=2;i<pts.length;i+=2) sh.lineTo(pts[i],pts[i+1]);
+    const g=new THREE.ExtrudeGeometry(sh,{depth:width,bevelEnabled:true,bevelSize:0.07,bevelThickness:0.1,bevelSegments:3});
+    g.translate(0,0,-width/2); g.rotateY(-Math.PI/2); return g;
+  };
+  return {
+    road:new THREE.PlaneGeometry(25,25), line:new THREE.BoxGeometry(0.18,0.02,2), walk:new THREE.BoxGeometry(8.5,0.12,8.5),
+    box:new THREE.BoxGeometry(1,1,1), pole:new THREE.CylinderGeometry(0.08,0.12,4.4,8), bulb:new THREE.SphereGeometry(0.25,10,8), pool:new THREE.CircleGeometry(2.6,20),
+    body:shape([-1.85,0.42, 1.85,0.42, 1.9,0.75, 1.7,0.92, 0.8,1.02, -1.35,1.05, -1.85,0.95],1.6),
+    cabin:shape([-1.3,1.02, 0.85,1.02, 0.25,1.52, -0.8,1.52],1.42), roof:new THREE.BoxGeometry(1.5,0.08,1.05),
+    rim:new THREE.CylinderGeometry(0.2,0.2,0.06,8), bumper:new THREE.BoxGeometry(1.6,0.18,0.14),
+    chrome:std(0xcfd6e0,{metalness:.8,roughness:.25}), trim:std(0xc9c2b4), shop, cone:new THREE.ConeGeometry(5.2,2.6,4),
+    wheel:new THREE.CylinderGeometry(0.36,0.36,0.25,14), light:new THREE.BoxGeometry(0.3,0.15,0.05),
+    asphalt:std(0x333945,{roughness:.55}), stone:std(0x8a92a3), paint:new THREE.MeshBasicMaterial({color:0xd9c878}),
+    snow:std(0xeaf2ff), dark:std(0x15181f), glass:std(0x6f93b8,{roughness:.1,metalness:.7}),
+    lamp:new THREE.MeshBasicMaterial({color:0xffe2a0}), tail:new THREE.MeshBasicMaterial({color:0xff3a30}),
+    glow:new THREE.MeshBasicMaterial({color:0xffc870,transparent:true,opacity:.16,depthWrite:false,blending:THREE.AdditiveBlending}),
+    walls:['#7a3f36','#3f5578','#8a7350','#4d6b63','#66506f'].map(wall),
+    cars:[0xc62f2f,0x2f6fd0,0xe8e8ee,0xe0a419,0x2c8a57].map(c=>std(c,{roughness:.25,metalness:.5}))
+  };
+}
+
+// ===== МОНЕТЫ, КАРТЫ, ПРОСТОЙ РЕЖИМ =====
+const CITY_PRICE=0; // пока бесплатно для теста, потом поставить 50
+const load=(k)=>{ try{ return localStorage.getItem(k); }catch(_){ return null; } };
+const save=(k,v)=>{ try{ localStorage.setItem(k,v); }catch(_){} };
+let coins=+load('ira_coins')||0, wantCity=false, peace=false;
+const coinList=[], coinGeo=new THREE.CylinderGeometry(0.32,0.32,0.07,20);
+const coinMat=new THREE.MeshStandardMaterial({color:0xffcc33,metalness:.6,roughness:.3,emissive:0xa87400,emissiveIntensity:.8});
+const ui=document.createElement('div');
+ui.innerHTML='<div id="coinHud" style="position:fixed;left:50%;transform:translateX(-50%);top:calc(8px + env(safe-area-inset-top,0px));z-index:12;pointer-events:none;background:#000a;color:#ffd54a;font:800 16px sans-serif;padding:5px 14px;border-radius:20px"></div><div id="hint" style="display:none;position:fixed;left:14px;right:14px;top:22%;z-index:12;pointer-events:none;background:#fff;color:#222;font:700 15px sans-serif;padding:10px 14px;border-radius:14px;text-align:center"></div>';
+document.body.appendChild(ui);
+const coinHud=()=>{ $('coinHud').textContent='🪙 '+coins; };
+coinHud();
+const opts=document.createElement('div');
+opts.style.cssText='display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:8px 0';
+const mk=(text,fn)=>{ const b=document.createElement('button'); b.type='button'; b.className='btn sec'; b.style.cssText='width:auto;margin:0;padding:9px 14px'; b.textContent=text; b.onclick=fn; opts.appendChild(b); return b; };
+const forestB=mk('',()=>{ wantCity=false; paintOpts(); });
+const cityB=mk('',()=>{
+  if(CITY_PRICE>0 && !load('ira_city')){
+    if(coins<CITY_PRICE){ cityB.textContent='Нужно '+CITY_PRICE+' 🪙'; return; }
+    coins-=CITY_PRICE; save('ira_coins',coins); save('ira_city','1'); coinHud();
+  }
+  wantCity=true; paintOpts();
+});
+function paintOpts(){
+  forestB.innerHTML=(wantCity?'':'✓ ')+'🌲 Зимний лес';
+  cityB.innerHTML=(wantCity?'✓ ':'')+'🏙️ Город'+(CITY_PRICE&&!load('ira_city')?' · '+CITY_PRICE+' 🪙':'');
+}
+paintOpts();
+const diffs=document.querySelector('.diffs'), peaceBtn=document.createElement('button');
+peaceBtn.type='button'; peaceBtn.dataset.d='peace'; peaceBtn.textContent='Простой'; diffs.prepend(peaceBtn);
+DIFFS.peace=DIFFS.easy; NOTE_CFG.peace=NOTE_CFG.easy; BOLT_CFG.peace=BOLT_CFG.easy;
+diffs.querySelectorAll('button').forEach(b=>b.onclick=()=>{
+  window.diff=b.dataset.d; peace=window.diff==='peace';
+  diffs.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+  showRecord();
+});
+const tabs=document.createElement('div');
+tabs.style.cssText='display:flex;gap:6px;justify-content:center;margin:10px 0 6px';
+const tabList=[['🎮 Режим',diffs],['🗺️ Карта',opts]].map(([name,panel])=>{
+  const b=document.createElement('button'); b.type='button'; b.textContent=name; tabs.appendChild(b);
+  b.onclick=()=>tabList.forEach(([tb,pn])=>{
+    const on=tb===b; pn.style.display=on?'':'none';
+    tb.style.cssText='flex:1;border:0;border-bottom:3px solid '+(on?'#ffd54a':'transparent')+';background:none;color:inherit;font:800 15px sans-serif;padding:8px;opacity:'+(on?1:.6);
+  });
+  return [b,panel];
+});
+diffs.before(tabs); tabs.after(diffs,opts); opts.style.display='flex';
+tabList[1][0].click(); tabList[0][0].click();
+opts.style.flexDirection='column';
+const showTab=()=>{ opts.style.display=opts.style.display==='none'?'none':'flex'; };
+tabList.forEach(([b])=>b.addEventListener('click',showTab));
+
+// ===== ПАНЕЛЬ РЕСУРСОВ =====
+for(const id of ['noteTxt','burgerTxt']) $(id).parentElement.style.display='none';
+$('coinHud').style.display='none';
+const bag=document.createElement('div');
+bag.style.cssText='position:absolute;left:50%;transform:translateX(-50%);top:calc(62px + env(safe-area-inset-top,0px));display:grid;grid-template-columns:repeat(4,72px);gap:4px;padding:6px;background:#0b1424cc;border:1px solid #ffffff33;border-radius:16px;color:#fff;text-align:center;font:800 15px sans-serif;pointer-events:none';
+bag.innerHTML=[['🪙','Монеты'],['🍯','Мёд'],['🍔','Бургеры'],['📜','Заметки']].map(([i,n])=>'<div><div style="font-size:20px">'+i+'</div><div class="val">0</div><div style="font:600 10px sans-serif;opacity:.65">'+n+'</div></div>').join('');
+$('hud').appendChild(bag);
+const vals=bag.querySelectorAll('.val');
+setInterval(()=>[coins,player.honey,burgersCollected+'/'+BURGER_TARGET,notesFound+'/5'].forEach((v,i)=>vals[i].textContent=v),200);
+
+const baseReset=resetGame;
+resetGame=function(){
+  window.CITY=wantCity;
+  for(const key of [...chunkItems.keys()]) dropChunk(key);
+  chunksLoaded.clear(); trees.length=0; tripped.length=0;
+  for(const c of coinList) scene.remove(c);
+  coinList.length=0;
+  baseReset();
+  lessonT=0;
+  if(window.CITY) scene.fog.density=0.032;
+};
+
+const hostileBear=updateBear;
+updateBear=function(dt){
+  if(!peace) return hostileBear(dt);
+  if(!bear.group || finaleState.active) return;
+  bear.anger=0; bear.angerTime=0; bear.fourLegs=false;
+  let dx=player.pos.x-bear.pos.x, dz=player.pos.z-bear.pos.z, far=Math.hypot(dx,dz);
+  if(far>40){ bear.pos.x=player.pos.x+4; bear.pos.z=player.pos.z+4; bear.walking=false; }
+  if(far>6) bear.walking=true; else if(far<4) bear.walking=false;
+  if(bear.walking&&far>0.1){
+    const step=Math.min((far>12?6:3.2)*dt,far), c=collide(bear.pos.x+dx/far*step,bear.pos.z+dz/far*step);
+    bear.pos.x=c.x; bear.pos.z=c.z; bear.walkPhase+=step*3;
+  }
+  const want=Math.atan2(dx,dz);
+  bear.yaw+=Math.atan2(Math.sin(want-bear.yaw),Math.cos(want-bear.yaw))*Math.min(1,dt*4);
+  bear.group.position.set(bear.pos.x,0,bear.pos.z); bear.group.rotation.set(0,bear.yaw,0);
+  $('bearDistTxt').textContent=Math.round(Math.hypot(player.pos.x-bear.pos.x,player.pos.z-bear.pos.z))+' м';
+};
+const baseDanger=updateDangerAndHeart, baseStrike=strike, baseScream=screamer;
+updateDangerAndHeart=function(dt){ if(!peace) baseDanger(dt); };
+strike=function(hit){ if(!peace) baseStrike(hit); };
+screamer=function(){ if(!peace) baseScream(); };
+
+function hintText(){
+  let best=null, bd=1e9, name='бургер 🍔';
+  for(const b of burgers){ const d=Math.hypot(b.x-player.pos.x,b.z-player.pos.z); if(b.alive&&d<bd){ bd=d; best=b; } }
+  if(!best||bd>35) for(const c of coinList){ const d=Math.hypot(c.position.x-player.pos.x,c.position.z-player.pos.z); if(d<bd){ bd=d; best=c.position; name='монета 🪙'; } }
+  if(!best) return 'Иди вперёд, поищем вместе!';
+  const dx=best.x-player.pos.x, dz=best.z-player.pos.z, s=Math.sin(player.yaw), c=Math.cos(player.yaw);
+  const ang=Math.atan2(dx*c-dz*s, -dx*s-dz*c);
+  const dir=Math.abs(ang)<0.5?'⬆️ прямо':Math.abs(ang)>2.4?'⬇️ сзади, развернись':ang>0?'➡️ справа':'⬅️ слева';
+  return '🐻 Ближайшая цель: '+name+', '+dir+', '+Math.round(bd)+' м';
+}
+let last=performance.now(), hintWait=0;
+(function tick(now){
+  requestAnimationFrame(tick);
+  const dt=Math.min(0.05,Math.max(0,(now-last)/1000)); last=now;
+  const on=state==='playing';
+  $('hint').style.display=on&&peace?'block':'none';
+  if(!on) return;
+  for(let i=coinList.length-1;i>=0;i--){
+    const c=coinList[i]; c.rotation.z+=dt*3;
+    const d=Math.hypot(c.position.x-player.pos.x,c.position.z-player.pos.z);
+    if(d<1.2){ coins++; save('ira_coins',coins); coinHud(); }
+    if(d<1.2||d>45){ scene.remove(c); coinList.splice(i,1); }
+  }
+  for(let n=0;coinList.length<12&&n<20;n++){
+    const a=rand(0,6.283), r=rand(5,30), x=player.pos.x+Math.cos(a)*r, z=player.pos.z+Math.sin(a)*r;
+    if(trees.some(t=>Math.hypot(t.x-x,t.z-z)<t.r+0.6)) continue;
+    const c=new THREE.Mesh(coinGeo,coinMat); c.rotation.x=Math.PI/2; c.position.set(x,0.7,z); scene.add(c); coinList.push(c);
+  }
+  hintWait-=dt;
+  if(peace&&hintWait<=0){ hintWait=0.5; $('hint').textContent=hintText(); }
+})(last);
+
+// ===== МЕДВЕДЬ ХОДИТ ПО ЗЕМЛЕ И ГОВОРИТ =====
+const bubble=document.createElement('div');
+bubble.style.cssText='display:none;position:fixed;z-index:12;pointer-events:none;width:220px;transform:translate(-50%,-100%);background:#fff;color:#222;font:700 14px sans-serif;padding:9px 12px;border-radius:16px 16px 16px 3px;text-align:center';
+document.body.appendChild(bubble);
+const feetBox=new THREE.Box3(), head=new THREE.Vector3();
+function walkBear(moving){
+  const g=bear.group, u=g.userData, sw=moving?Math.sin(bear.walkPhase)*0.45:0;
+  for(const [k,sign] of [['legL',1],['legR',-1],['armL',-1],['armR',1]]) if(u[k]) u[k].rotation.x=sw*sign;
+  for(const [k,sign] of [['pawLB',1],['pawRB',-1],['pawLF',-1],['pawRF',1]]){
+    const q=u[k]; if(!q) continue;
+    if(q.userData.z0===undefined) q.userData.z0=q.position.z;
+    q.position.z=q.userData.z0-sw*sign*0.6;
+  }
+  g.position.y=0; g.updateMatrixWorld(true);
+  let low=Infinity;
+  for(const k of ['legL','legR','pawLB','pawRB','pawLF','pawRF']) if(u[k]) low=Math.min(low,feetBox.setFromObject(u[k]).min.y);
+  if(isFinite(low)) g.position.y=-low;
+}
+const peaceBear=updateBear;
+updateBear=function(dt){
+  peaceBear(dt);
+  if(peace&&bear.group&&!finaleState.active) walkBear(bear.walking);
+  bear.px=bear.pos.x; bear.pz=bear.pos.z;
+};
+const LESSONS=['Привет! Я Ира. В этом режиме я твой помощник и не нападаю 🤗','Главная цель: собрать 10 бургеров 🍔 Они нужны для победы.','Мёд 🍯 пригодится в других режимах: брось его, чтобы задержать медведя.','Заметки 📜 раскрывают историю. Собери все 5, и будет особая концовка!','Монеты 🪙 копятся. На них открываются карты, например город.','Наверху видно, сколько ты уже собрал. Я подскажу дорогу. Пошли!'];
+let lessonT=0, lessonLast=performance.now();
+(function talk(){
+  requestAnimationFrame(talk);
+  const tn=performance.now();
+  if(state==='playing'&&peace) lessonT+=Math.min(0.05,(tn-lessonLast)/1000);
+  lessonLast=tn;
+  let show=state==='playing'&&peace&&bear.group;
+  if(show){
+    head.set(bear.pos.x,3.3,bear.pos.z).project(camera);
+    show=head.z<1;
+  }
+  $('hint').style.display=state==='playing'&&peace&&!show?'block':'none';
+  bubble.style.display=show?'block':'none';
+  if(!show) return;
+  bubble.style.left=clamp((head.x+1)/2*innerWidth,118,innerWidth-118)+'px';
+  bubble.style.top=clamp((1-head.y)/2*innerHeight,170,innerHeight*0.6)+'px';
+  let text=hintText().replace('🐻 ','')+'. Осталось бургеров: '+Math.max(0,BURGER_TARGET-burgersCollected);
+  if(noteItem&&Math.hypot(noteItem.position.x-player.pos.x,noteItem.position.z-player.pos.z)<15) text='Рядом записка! Подойди и прочитай её 📜';
+  if(lessonT<LESSONS.length*5) text=LESSONS[Math.floor(lessonT/5)];
+  if(bubble.textContent!==text) bubble.textContent=text;
+})();
+
+// ===== КОНЦОВКИ =====
+let end=null;
+const cap=document.createElement('div');
+cap.style.cssText='display:none;position:fixed;left:16px;right:16px;bottom:10%;z-index:13;pointer-events:none;background:#000b;color:#fff;font:800 18px sans-serif;padding:14px;border-radius:16px;text-align:center';
+document.body.appendChild(cap);
+function stopEnd(){ if(!end) return; bear.group.scale.setScalar(1); scene.remove(end.g); end=null; cap.style.display='none'; }
+function playEnding(kind){
+  stopEnd();
+  const g=new THREE.Group(), city=window.CITY;
+  const x=city?Math.round(player.pos.x/25)*25:player.pos.x, z=city?Math.round(player.pos.z/25)*25:player.pos.z;
+  g.position.set(x,0,z); scene.add(g);
+  const mesh=(geo,color,px,py,pz)=>{ const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.35})); m.position.set(px,py,pz); g.add(m); return m; };
+  const light=new THREE.PointLight(0xffe0b0,40,25,2); light.position.set(0,4,2); g.add(light);
+  const items=[], sparks=[], extra=[];
+  const box=(w,h,d,c,px,py,pz)=>mesh(new THREE.BoxGeometry(w,h,d),c,px,py,pz);
+  const ball=(r,c,px,py,pz)=>mesh(new THREE.SphereGeometry(r,12,8),c,px,py,pz);
+  if(kind==='burgers'){
+    // пир: стол со скатертью, свечи, гирлянда
+    box(4,0.15,1.4,0x8a5530,0,0.9,0);
+    for(let i=0;i<10;i++) box(0.4,0.02,1.42,i%2?0xf4f4f4:0xc8343c,-1.8+i*0.4,0.99,0);
+    for(const px of [-1.8,1.8]) for(const pz of [-0.55,0.55]) box(0.15,0.9,0.15,0x5a3418,px,0.45,pz);
+    for(const px of [-1.85,1.85]){ box(0.1,0.4,0.1,0xfff2d0,px,1.2,0); extra.push(ball(0.08,0xffa020,px,1.48,0)); }
+    for(const px of [-3,3]) box(0.12,3.6,0.12,0x5a3418,px,1.8,-1.2);
+    for(let i=0;i<=16;i++) extra.push(ball(0.09,[0xff5566,0xffd54a,0x55ddff][i%3],-3+i*0.375,3.6-Math.sin(i/16*Math.PI)*0.7,-1.2));
+    for(let i=0;i<10;i++){ const b=makeBurgerMesh(); b.scale.setScalar(0.55); b.visible=false; g.add(b); items.push(b); }
+  } else {
+    // праздник: ёлка растёт, подарки, сердце из заметок
+    const tree=new THREE.Group(); tree.position.set(-1.8,0,-1.5); g.add(tree);
+    const put=(m,px,py,pz)=>{ tree.add(m); m.position.set(px,py,pz); return m; };
+    put(box(0.35,0.8,0.35,0x6a4020,0,0,0),0,0.4,0);
+    for(let i=0;i<4;i++) put(mesh(new THREE.ConeGeometry(1.6-i*0.3,1.3,16),0x1f7a45,0,0,0),0,1.3+i*0.7,0);
+    for(let i=0;i<28;i++){ const h=i/28, a=i*2.4, r=1.5*(1-h)+0.15; extra.push(put(ball(0.1,[0xff4455,0xffd54a,0x55bbff,0xff88dd][i%4],0,0,0),Math.sin(a)*r,0.9+h*3,Math.cos(a)*r)); }
+    extra.push(put(mesh(new THREE.OctahedronGeometry(0.35),0xffdd33,0,0,0),0,4.5,0));
+    for(let i=0;i<6;i++){ const px=-3.2+i*0.6, pz=0.1+(i%2)*0.5, c=[0xc8343c,0x3566c8,0x2c9a57][i%3]; box(0.45,0.4,0.45,c,px,0.2,pz); box(0.47,0.42,0.09,0xffe066,px,0.2,pz); }
+    for(let i=0;i<40;i++) items.push(box(0.35,0.45,0.02,i%5?0xf5e6c4:0xff6b7a,0,0.1,0));
+    g.userData.tree=tree;
+  }
+  end={kind,g,items,sparks,extra,t:0,fw:0,mesh};
+  state='ending'; $('hud').classList.add('hidden'); $('angerBanner').classList.remove('show'); $('grabOverlay').classList.remove('show');
+  flashlightGroup.visible=false; shadowGroup.visible=false; cap.style.display='block';
+  if(document.exitPointerLock) document.exitPointerLock();
+}
+function stepEnd(dt){
+  const E=end; E.t+=dt;
+  const t=E.t, x=E.g.position.x, z=E.g.position.z;
+  if(!window.CITY) for(const o of world3d.children) if(Math.hypot(o.position.x-x,o.position.z-z)<9) o.visible=false;
+  const near=Math.min(1,t/4), feast=E.kind==='burgers';
+  bear.pos.set(x+(feast?0:1.6)+(1-near)*5,bear.pos.y,z+(feast?-1.6:0));
+  bear.group.visible=true; bear.walkPhase+=dt*7;
+  bear.group.rotation.set(0,near<1?-Math.PI/2:(feast?0:Math.sin(t*2)*0.7),0);
+  bear.group.position.set(bear.pos.x,0,bear.pos.z); walkBear(near<1);
+  if(feast){
+    // бургеры летят на стол, потом Ира их съедает и толстеет
+    const eaten=clamp(Math.floor((t-7)/0.6),0,10);
+    E.items.forEach((m,i)=>{
+      const k=clamp((t-i*0.35)/1.2,0,1);
+      m.visible=k>0&&i>=eaten;
+      m.position.set((-1.45+(i%5)*0.72)*k,1+Math.sin(k*Math.PI)*3+(1-k),(i<5?0.3:-0.3)*k+(1-k)*5);
+      m.rotation.y=(1-k)*8;
+    });
+    bear.group.scale.setScalar(1+eaten*0.025);
+    if(t>13.5){ bear.group.rotation.z=Math.min(0.3,(t-13.5)*0.3); }
+    E.extra.forEach((m,i)=>m.scale.setScalar(1+Math.sin(t*5+i)*0.25));
+  } else {
+    E.g.userData.tree.scale.setScalar(0.05+0.95*clamp(t/5,0,1));
+    E.extra.forEach((m,i)=>m.scale.setScalar(t>5?1+Math.sin(t*6+i*2)*0.35:0.01));
+    if(t>9) bear.group.position.y+=Math.abs(Math.sin(t*5))*0.4;
+    E.items.forEach((m,i)=>{
+      const k=clamp((t-3-i*0.07)/3,0,1), a=i/E.items.length*Math.PI*2;
+      const hx=16*Math.sin(a)**3, hy=13*Math.cos(a)-5*Math.cos(2*a)-2*Math.cos(3*a)-Math.cos(4*a);
+      m.position.set(1+hx*0.11*k+Math.sin(a*7+t*4)*(1-k)*k*3, 0.1+(4+hy*0.11)*k, -1);
+      m.rotation.y=(1-k)*t*6;
+    });
+  }
+  // салют
+  E.fw-=dt;
+  if(t>(E.kind==='notes'?9:12) && E.fw<=0){
+    E.fw=0.45;
+    const color=[0xff5566,0xffd54a,0x55ddff,0x88ff77,0xdd88ff][Math.floor(rand(0,5))], cx=rand(-5,5), cy=rand(5,8), cz=rand(-5,2);
+    for(let i=0;i<24;i++){
+      const m=E.mesh(new THREE.SphereGeometry(0.07,6,4),color,cx,cy,cz);
+      m.material.fog=false; m.material.emissiveIntensity=1;
+      E.sparks.push({m,life:1.4,v:new THREE.Vector3(rand(-1,1),rand(-1,1),rand(-1,1)).normalize().multiplyScalar(rand(2,4))});
+    }
+  }
+  for(let i=E.sparks.length-1;i>=0;i--){
+    const p=E.sparks[i]; p.life-=dt; p.v.y-=2*dt; p.m.position.addScaledVector(p.v,dt);
+    if(p.life<=0){ E.g.remove(p.m); p.m.geometry.dispose(); p.m.material.dispose(); E.sparks.splice(i,1); }
+  }
+  const sway=Math.sin(t*0.35)*0.6;
+  camera.position.set(x+Math.sin(sway)*6.5,3,z+Math.cos(sway)*6.5);
+  camera.lookAt(x,t>6?3.4:2,z);
+  const lines=E.kind==='burgers'
+    ?['Все 10 бургеров собраны! Ира накрывает праздничный стол 🍽️','Бургеры летят прямо на скатерть…','Ира пробует один. Потом ещё один. И ещё…','«Ой! Я съела все десять. Зато было вкусно!» 😋']
+    :['Все бургеры и все заметки! Это настоящая концовка ✨','На площадке вырастает огромная ёлка…','Заметки взлетают и складываются в сердце 💌','Ира: «Это мои письма. Ты прочитал их все. С праздником!» 🎄'];
+  cap.textContent=lines[Math.min(3,Math.floor(t/3.2))];
+  if(t>15){
+    cap.style.display='none';
+    gameOver(lines[3],'🏆 Это победа!');
+  }
+}
+let endLast=performance.now();
+(function endTick(now){
+  requestAnimationFrame(endTick);
+  const dt=Math.min(0.05,Math.max(0,(now-endLast)/1000)); endLast=now;
+  if(!end) return;
+  if(state==='ending') stepEnd(dt);
+  else if(state!=='over') stopEnd();
+})(endLast);
+startFinale=function(){ playEnding(notesFound>=5?'notes':'burgers'); };
+startHug=function(){ playEnding('notes'); };
 </script>
 <div style="position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.72) 100%)"></div>
 </body>
